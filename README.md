@@ -1,121 +1,124 @@
-# Servicio de solicitudes BPO
+# BPO Request Triage API
 
-Microservicio para recibir solicitudes de distintas compañías, verificar la información mínima, clasificarlas, asignar prioridad y definir el siguiente paso. Cubre los pasos 1 al 6 del caso técnico. Para el paso 6, una función interna simula la creación del caso, genera un identificador ficticio y lo guarda en SQLite.
+A FastAPI prototype that classifies and routes Spanish-language customer service requests. It extracts structured facts with Groq, applies company-specific business rules, and stores decisions in SQLite so interrupted requests can resume and repeated requests can reuse the original result.
 
-Groq interpreta el texto y devuelve datos estructurados. Las reglas de cada compañía determinan la prioridad, los datos necesarios y la delegación del caso.
+**Stack** · Python 3.12+ · FastAPI · Pydantic · Groq · SQLite · HTTPX
 
-## Requisitos e instalación
+## How it works
 
-Se necesita Python 3.12 o superior, una clave de Groq y conexión a Internet para consultar el modelo. Ejecutar desde la carpeta del proyecto en PowerShell:
+1. The API checks the request payload and looks up the company's configuration.
+2. Groq extracts facts from the description and selects a category from that company's catalog.
+3. The service checks for required facts and assigns priority through a configured rule or an HTTP priority service.
+4. The service returns the next step. When the request needs external handling, a local simulator creates a case in SQLite and returns a fictitious case ID.
+
+Company configurations and external cases in this repository are demonstration data. Use the supplied examples when trying the service locally. New analyses send the request description to Groq.
+
+## Run locally
+
+Install Python 3.12 or later, obtain a Groq API key, and clone [this repository](https://github.com/Cristhian-23/BPO). Run the commands from its root.
+
+### Windows PowerShell
 
 ```powershell
-python --version
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-if (-not (Test-Path -LiteralPath ".env")) { Copy-Item -LiteralPath ".env.example" -Destination ".env" }
-notepad .env
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Si el entorno ya existe, se puede omitir su creación. Completar `GROQ_API_KEY` y las variables faltantes en `.env`, tomando `.env.example` como referencia. No publicar la clave ni el archivo `.env`.
+### macOS and Linux
 
-| Variable | Valor local o uso |
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+test -f .env || cp .env.example .env
+```
+
+Set `GROQ_API_KEY` in your local `.env` before starting the API. Keep the key and `.env` out of version control. The other settings are documented in [`.env.example`](.env.example).
+
+| Variable | Local value or purpose |
 | --- | --- |
-| `GROQ_API_KEY` | Clave del proveedor. |
-| `GROQ_MODEL` | `openai/gpt-oss-20b` |
-| `PRIORIDAD_MENSAJERIA_URL` | `http://127.0.0.1:8001/prioridad` |
-| `BPO_DATA_DIR` | Opcional. Por defecto, `data` dentro del proyecto. |
+| `GROQ_API_KEY` | Required Groq API key. |
+| `GROQ_MODEL` | Defaults to `openai/gpt-oss-20b`. |
+| `PRIORIDAD_MENSAJERIA_URL` | Keep `http://127.0.0.1:8001/prioridad` for the supplied company configuration. The API validates the URL on startup. |
+| `BPO_DATA_DIR` | Optional data directory. Defaults to `data/` at the repository root. |
 
-Iniciar el microservicio:
+Start the API with the command for your operating system.
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-Para solicitudes de Mensajería del Valle, iniciar también el simulador de prioridad en otra terminal:
+```bash
+.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+For the Mensajería del Valle examples, start the optional [priority simulator](simulador.py) in another terminal.
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn simulador:app --host 127.0.0.1 --port 8001 --reload
 ```
 
-Gases y las compañías de demostración funcionan sin ese segundo proceso. El análisis de solicitudes nuevas sí necesita conexión a Groq. El simulador expone únicamente `/prioridad` y `/health`; no crea casos.
-
-En Linux o macOS, crear el entorno con `python3 -m venv .venv`, instalar con `.venv/bin/python -m pip install -r requirements.txt` y copiar la configuración con `[ -f .env ] || cp .env.example .env`. Después de completar la clave, usar estos comandos; el segundo va en otra terminal y solo se necesita para Mensajería:
-
 ```bash
-.venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 .venv/bin/python -m uvicorn simulador:app --host 127.0.0.1 --port 8001 --reload
 ```
 
-## Uso de la API
+## Try the API
 
-Abrir [Swagger del microservicio](http://127.0.0.1:8000/docs), seleccionar `POST /solicitudes`, pulsar **Try it out** y elegir un ejemplo del selector. Los seis ejemplos están en `examples/solicitudes.json`:
-
-- `BPO-GAS-001`: incidente técnico con gestión externa.
-- `BPO-INFO-001`: consulta con respuesta directa.
-- `BPO-INCOMPLETA-001`: incidente sin referencia temporal.
-- `BPO-MSJ-001`: prioridad obtenida del servicio de Mensajería.
-- `BPO-ENERGIA-001`: compañía adicional de demostración.
-- `BPO-REVISION-001`: categoría de respaldo para revisión especializada.
-
-También están disponibles [Swagger del simulador](http://127.0.0.1:8001/docs) y [el estado básico del servicio](http://127.0.0.1:8000/health).
-
-La entrada requiere tres campos de texto. Ejemplo:
+Open [Swagger UI](http://127.0.0.1:8000/docs), expand `POST /solicitudes`, and select **Try it out**. Pick a built-in example or submit this payload. The field names and company identifiers are part of the API contract.
 
 ```json
 {
   "compania": "GASES DEL ORINOCO",
-  "solicitud_id": "BPO-GAS-001",
-  "solicitud_descripcion": "Desde ayer mi estufa no enciende. Solicito una revisión técnica."
+  "solicitud_id": "BPO-GAS-DEMO-01",
+  "solicitud_descripcion": "Desde ayer no funciona mi estufa. Necesito una revisión técnica."
 }
 ```
 
-La respuesta incluye `compania`, `solicitud_id`, `solicitud_fecha` en UTC, `solicitud_tipo`, `solicitud_prioridad`, `justificacion`, `proximo_paso` y `estado`. También contiene:
+| Service | Endpoint | Purpose |
+| --- | --- | --- |
+| Request API | `POST /solicitudes` | Analyze, validate, prioritize, and route a request. |
+| Request API | [`GET /health`](http://127.0.0.1:8000/health) | Check that the local API responds. |
+| Priority simulator | `POST /prioridad` | Return a simulated priority for a courier request. |
+| Priority simulator | [`GET /health`](http://127.0.0.1:8001/health) | Check that the local simulator responds. |
 
-- `tipo_documento` y `numero_documento_cliente`: datos extraídos del texto, o `null` si no aparecen.
-- `solicitud_id_plataforma_externa`: identificador generado para un caso externo, o `null` cuando no corresponde.
-- `campos_faltantes`: información necesaria que no se encontró; queda vacío si la solicitud es gestionable.
+The [example requests](examples/solicitudes.json) cover external handling, direct response, missing information, courier prioritization, an additional demo company, and the fallback category. The [simulator's Swagger UI](http://127.0.0.1:8001/docs) also provides a test payload. For a side-by-side comparison, try fictional document numbers `000123` and `000456` with document type `CC` and category `NOVEDAD_ENTREGA`. Use a distinct `solicitud_id` for each request through the main API.
 
-Los tres resultados posibles son:
+### Routing outcomes
 
-- `CIERRE_POR_INFORMACION_INSUFICIENTE`: estado `cerrado`, prioridad `null` y justificación con los datos faltantes.
-- `RESPUESTA_DIRECTA`: estado `pendiente_respuesta`. El servicio no redacta ni envía la respuesta.
-- `GESTION_EXTERNA`: estado `pendiente` e identificador externo después de confirmar la creación.
+| `proximo_paso` | `estado` | What the service returns |
+| --- | --- | --- |
+| `CIERRE_POR_INFORMACION_INSUFICIENTE` | `cerrado` | The missing fields in `campos_faltantes` and a `null` priority. |
+| `RESPUESTA_DIRECTA` | `pendiente_respuesta` | A priority and an explanation for the team to prepare the response. |
+| `GESTION_EXTERNA` | `pendiente` | A priority, an explanation, and a simulated `solicitud_id_plataforma_externa`. |
 
-El seguimiento y el cierre posterior de los casos delegados siguen a cargo del BPO. Una fecha relativa como «ayer» o «hace dos semanas» aporta información temporal válida. El número de documento se conserva como texto para mantener sus ceros iniciales.
+The API also returns the normalized company, request ID, category, UTC timestamp, and any document fields found in the description. Relative dates such as `ayer` satisfy temporal requirements when present. Document numbers are kept as strings to preserve leading zeros. A valid payload with missing case details returns an ordinary routing outcome. Malformed payloads return `422`.
 
-## Compañías y configuración
+### Retries and errors
 
-`config/companias.json` incluye cuatro compañías:
+The normalized company and `solicitud_id` identify a request. Repeating a completed request with the same content returns its original result and timestamp. If processing previously failed, the service resumes from saved stages where available. Simulated case creation uses the same stable identity to avoid duplicates.
 
-- `GASES DEL ORINOCO`: prioridad por categoría.
-- `MENSAJERIA DEL VALLE`: prioridad mediante el servicio HTTP `/prioridad`.
-- `ENERGIA DEL NORTE (DEMO)`: prioridad por categoría.
-- `AGUAS DE LA SABANA (DEMO)`: prioridad por categoría.
+| HTTP status | Meaning |
+| --- | --- |
+| `404` | The company has no configuration. |
+| `409` | The identity was reused with different content, or the same request is still processing. In-progress requests include `Retry-After: 2`. |
+| `422` | The request payload fails validation. |
+| `502` | The model rejects the analysis contract, or an upstream response fails validation. |
+| `503` | A dependency or local storage is unavailable. |
+| `504` | The model or priority service timed out. |
 
-Las dos últimas compañías son ejemplos. Todas usan `plataforma: "simulada"`. Las categorías, prioridades y delegaciones son supuestos del ejercicio; no representan políticas reales de esas empresas.
+## Customize the rules
 
-El JSON define los mínimos por compañía y categoría, la prioridad base, el próximo paso y la estrategia seleccionada. Para agregar una compañía, crear su configuración. Si utiliza prioridad externa, configurar también la URL de ese servicio. Para agregar una categoría o modificar su prioridad y delegación, editar esa compañía y reiniciar el microservicio.
+[Company configuration](config/companias.json) defines required fields, categories, fallback routing, priorities, and the priority strategy for each company. Gases del Orinoco and the two demonstration utilities use category rules. Mensajería del Valle calls the configured HTTP priority service. Update the JSON and restart the API to apply changes.
 
-La categoría de respaldo `OTRA_SOLICITUD` deriva a revisión especializada los casos que no encajan en las demás categorías, siempre que tengan la información mínima. La creación ficticia está separada en `app/plataforma.py`, donde se puede incorporar un adaptador para una plataforma real.
+The `OTRA_SOLICITUD` fallback routes requests with sufficient information to specialized review. The platform adapter in [`app/plataforma.py`](app/plataforma.py) creates simulated cases. Follow-up and final closure belong to the downstream BPO workflow.
 
-El simulador de Mensajería recibe tipo de documento, número de documento y tipo de solicitud. Su regla ficticia asigna prioridad alta a `CC 000123` para `NOVEDAD_ENTREGA`, y media en los demás casos. Para comparar ambas prioridades, usar identificadores de solicitud distintos y otro documento ficticio, por ejemplo `CC 000456`.
+## Project map
 
-## Errores y solicitudes repetidas
-
-- `422`: la entrada no cumple el contrato; por ejemplo, falta `solicitud_descripcion`.
-- `404`: la compañía no está configurada. No se consulta al modelo.
-- `409`: el identificador ya se usó con otro contenido, o la misma solicitud sigue en procesamiento. En este último caso se devuelve `Retry-After: 2`.
-- `502`: una respuesta externa no cumple el contrato esperado.
-- `503`: el proveedor, el servicio de prioridad o la persistencia no están disponibles.
-- `504`: se agotó el tiempo de espera de Groq o del servicio HTTP de prioridad.
-
-La información insuficiente es un resultado de negocio, no un error `422`. Los fallos se registran indicando compañía, solicitud, etapa y código de error.
-
-La identidad de una solicitud es su compañía normalizada junto con `solicitud_id`. SQLite guarda la entrada, la configuración utilizada, el análisis, la decisión y el resultado:
-
-- Repetir una solicitud terminada con el mismo contenido devuelve su resultado y fecha originales, sin consultar Groq otra vez.
-- Cambiar el contenido conservando el identificador produce un `409`. Una solicitud nueva necesita otro identificador.
-- Después de un fallo, el reintento reutiliza las etapas guardadas.
-- La simulación interna de creación utiliza una clave estable, guarda el caso ficticio y devuelve el mismo identificador al repetirla.
-
-Los datos se guardan en `data/bpo.sqlite3`, `data/plataforma.sqlite3` y `data/bloqueos`, o en el directorio indicado por `BPO_DATA_DIR`. Los bloqueos coordinan procesos del mismo equipo. Ante un fallo, reintentar con la misma identidad conserva el avance. Una integración futura con una plataforma real deberá mantener la prevención de duplicados.
+| Path | Responsibility |
+| --- | --- |
+| [`main.py`](main.py) | Request API, dependency setup, and OpenAPI examples. |
+| [`app/`](app/) | Groq analysis, validation, priority strategies, routing, and persistence. |
+| [`config/companias.json`](config/companias.json) | Company-specific routing and priority rules. |
+| [`examples/solicitudes.json`](examples/solicitudes.json) | Sample payloads available in Swagger UI. |
+| [`simulador.py`](simulador.py) | Optional HTTP service for courier priority. |
+| `data/` | Local `bpo.sqlite3`, `plataforma.sqlite3`, and `bloqueos/` used for process coordination on the same host. |
